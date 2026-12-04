@@ -222,13 +222,26 @@ def load_messages(path):
 
 
 def save_checkpoint(path, source_hash, posts):
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:
-        temp_path = Path(temp.name)
-        try:
-            json.dump({"source": source_hash, "posts": posts}, temp, ensure_ascii=False)
-            temp.flush()
-            temp_path.replace(path)
-        finally:
+    temp_path = None
+
+    try:
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            delete=False
+        ) as temp:
+            temp_path = Path(temp.name)
+            json.dump(
+                {"source": source_hash, "posts": posts},
+                temp,
+                ensure_ascii=False
+            )
+
+        temp_path.replace(path)
+
+    finally:
+        if temp_path is not None:
             temp_path.unlink(missing_ok=True)
 
 
