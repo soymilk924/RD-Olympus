@@ -200,7 +200,7 @@ def write_reports(posts, *, progress=False):
     report = build_report(posts, progress=progress)
     notes = ["DRAFT side note for authorities. These reports need verification."]
     for post in posts:
-        if post.get("route") == "review":
+        if post.get("route") in ("review", "unusual"):
             notes.append(f"#{post['id']}: {post['text']}")
     (DATA_FOLDER / REPORT_FILE).write_text(report, encoding="utf-8")
     (DATA_FOLDER / REVIEW_FILE).write_text("\n".join(notes) + "\n", encoding="utf-8")
