@@ -2,17 +2,17 @@
 
 How to use it:
   1. Start with an empty data/posts.json (it should contain just [])
-  2. Run main.py on data/test_messages.json, so it writes data/posts.json and data/report.txt
+  2. Run:  python3 main.py data/test_messages.json   (writes data/posts.json, report.txt, review_notes.txt)
   3. Run:  python3 check_results.py
 
-The test key (data/test_answer_key.json) was written up from how the test file was designed, not by
-running the program, so it says what SHOULD happen. Post ids are the position of each message in the test file.
+The answer key (data/test_answer_key.json) was written by hand, not by running the program,
+so it says what SHOULD happen. Post ids are the position of each message in the test file.
 """
 import json
 from pathlib import Path
 
 DATA = Path(__file__).parent / "data"
-SIDE_NOTE = DATA / "side_note.txt"   # change this if the team saves the side note somewhere else
+SIDE_NOTE = DATA / "review_notes.txt"   # the side note for authorities (see README)
 REPEATED = {"A": 20, "B": 15, "C": 10}
 SINGLES = ["D", "E", "F", "G"]
 UNUSUAL = ["U1", "U2"]

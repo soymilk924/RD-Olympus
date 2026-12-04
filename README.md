@@ -12,12 +12,14 @@ You need Ollama running on your computer with the llama3.2 model:
 2. `pip3 install -r requirements.txt`
 
 ### Run
-Run `python3 main.py` from the project folder. Then you can type a post, `demo`, `report` or `quit`.
+- **On a file of messages** (how the grader runs it): `python3 main.py data/test_messages.json`
+- **Typing posts one at a time:** `python3 main.py`, then type a post, `demo`, `report` or `quit`.
+- **Redo just the report** from saved posts: `python3 main.py --report-only`
+
 Every post gets saved in `data/posts.json`. Before a fresh run, set that file back to `[]`.
 
 ### Where the side note is
-Unbelievable messages stay out of the report. They go in **`data/side_note.txt`** instead, as a side note for the authorities.
-(If the file name changes during integration, update this line.)
+Unbelievable messages stay out of the report. They go in **`data/review_notes.txt`** instead, as a side note for the authorities.
 
 ### Testing
 We tested at two levels: each tool on its own, and the whole program on one big test file.
@@ -37,15 +39,7 @@ We tested at two levels: each tool on its own, and the whole program on one big 
 
 **How we know the right answers.** I wrote up a test key, `data/test_answer_key.json`, based on how the test file was designed, not by running the program. That way the test checks the program against what should happen, not against itself.
 
-**How to check a run.** Start with `data/posts.json` as `[]`, run `main.py` on the test file, then run `python3 check_results.py`. It prints PASS or FAIL for each check: every message saved, each repeated incident counted once, single incidents kept separate, the octopus kept out of the report and put in the side note, and no names or phone numbers leaking. Someone still has to read `data/report.txt` to make sure every fact actually came from the messages.
-
-### What testing found so far
-Things `main.py` still needs before the grader runs it:
-- Read a JSON file of messages. Right now it only takes posts you type one at a time.
-- Save the report to `data/report.txt`. Right now it only prints it.
-- Send the unbelievable message to the side note. Nothing does this yet.
-- Save each message's `sender` in `data/posts.json`.
-- Say how many messages reported each incident.
+**How to check a run.** Start with `data/posts.json` as `[]`, run `python3 main.py data/test_messages.json`, then run `python3 check_results.py`. It prints PASS or FAIL for each check: every message saved, each repeated incident counted once, single incidents kept separate, the octopus kept out of the report and put in the side note, and no names or phone numbers leaking. Someone still has to read `data/report.txt` to make sure every fact actually came from the messages.
 
 ## Goals
 
