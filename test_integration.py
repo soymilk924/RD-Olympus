@@ -2,6 +2,8 @@
 
 import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,6 +11,96 @@ from unittest.mock import patch
 
 import main
 from llm import details, fact_check, privacy, report_writer, utils
+
+
+class FollowUpIntegrationTest(unittest.TestCase):
+    def test_qa_hands_off_reportable_incidents_and_returns_to_prompt(self):
+        fields = {
+            "route": "report",
+            "places": ["Central Hospital"],
+            "need_type": "food_water",
+            "needs": ["drinking water"],
+            "times": [],
+        }
+        posts = [
+            {**fields, "id": 1, "duplicate_of": None,
+             "kind": "request", "amounts": ["10 liters"],
+             "text": "[NAME] requested 10 liters of drinking water at Central Hospital.",
+             "sender": "555-0142", "location": {"latitude": 47.61}, "time": "2027-01-12 08:40",
+             "message": "Unredacted incoming message"},
+            {**fields, "id": 2, "duplicate_of": 1,
+             "kind": "offer", "amounts": ["5 liters"],
+             "text": "Volunteers can offer 5 liters of drinking water at Central Hospital."},
+            {**fields, "id": 3, "duplicate_of": None,
+             "kind": "report", "text": "A stairwell collapsed at Central Hospital."},
+            {"id": 4, "route": "review", "text": "Only for authorities."},
+            {"id": 5, "route": "unusual", "text": "Unrelated question."},
+        ]
+        original = json.loads(json.dumps(posts))
+        sessions = []
+
+        def run_session(incidents):
+            sessions.append(incidents)
+            self.assertEqual(input("Q&A> "), "exit")
+
+        provider = SimpleNamespace(run_session=run_session)
+        with (
+            patch.dict("sys.modules", {"llm.follow_up": provider}),
+            patch("builtins.input", side_effect=["QA", "exit", "report", "quit"]),
+            patch.object(main, "load_data", return_value=posts) as load,
+            patch.object(main, "write_reports", return_value="Draft report") as report,
+            redirect_stdout(StringIO()),
+        ):
+            main.main([])
+
+        self.assertEqual(load.call_args_list, [
+            unittest.mock.call("posts.json"), unittest.mock.call("posts.json")
+        ])
+        report.assert_called_once_with(posts)
+        self.assertEqual(posts, original)
+        self.assertEqual(len(sessions), 1)
+        incidents = sessions[0]
+        self.assertEqual([incident["incident_id"] for incident in incidents], [1, 3])
+        self.assertEqual([incident["area"] for incident in incidents], ["CENTRAL HOSPITAL"] * 2)
+        self.assertEqual(incidents[0]["messages"], [
+            {"id": 1, "text": posts[0]["text"], "kind": "request", "need_type": "food_water",
+             "places": ["Central Hospital"], "needs": ["drinking water"],
+             "amounts": ["10 liters"], "times": []},
+            {"id": 2, "text": posts[1]["text"], "kind": "offer", "need_type": "food_water",
+             "places": ["Central Hospital"], "needs": ["drinking water"],
+             "amounts": ["5 liters"], "times": []},
+        ])
+        self.assertEqual([message["id"] for message in incidents[1]["messages"]], [3])
+
+    def test_qa_handles_missing_empty_and_invalid_logs(self):
+        for saved_log, expected in [
+            (None, "No reportable incidents yet"),
+            ("[]", "No reportable incidents yet"),
+            ('[{"route": "review"}]', "No reportable incidents yet"),
+            ("{invalid json", "Could not read saved incidents"),
+            ("{}", "Could not read saved incidents"),
+        ]:
+            with self.subTest(saved_log=saved_log), TemporaryDirectory() as scratch:
+                root = Path(scratch)
+                if saved_log is not None:
+                    (root / "posts.json").write_text(saved_log, encoding="utf-8")
+                output = StringIO()
+                with patch.object(utils, "DATA_FOLDER", root), redirect_stdout(output):
+                    main.run_qa()
+                self.assertIn(expected, output.getvalue())
+
+    def test_qa_returns_to_prompt_when_provider_is_unavailable(self):
+        post = {"id": 1, "text": "A bridge collapsed.", "duplicate_of": None, "places": []}
+        output = StringIO()
+        with (
+            patch.dict("sys.modules", {"llm.follow_up": None}),
+            patch("builtins.input", side_effect=["qa", "quit"]) as prompt,
+            patch.object(main, "load_data", return_value=[post]),
+            redirect_stdout(output),
+        ):
+            main.main([])
+        self.assertEqual(prompt.call_count, 2)
+        self.assertIn("Follow-up Q&A module is unavailable.", output.getvalue())
 
 
 class IntegrationTest(unittest.TestCase):
@@ -43,8 +135,6 @@ class IntegrationTest(unittest.TestCase):
             if "clinic" not in claims:
                 return fact_check.check_report(claims, posts)
             return {"claims": [
-                {"status": "supported", "claim": "Central Hospital needs water.",
-                 "post_ids": [1, 2]},
                 {"status": "not_found", "claim": "A clinic opened there.", "post_ids": []},
             ]}
 
@@ -86,7 +176,11 @@ class IntegrationTest(unittest.TestCase):
             notes = (root / main.REVIEW_FILE).read_text(encoding="utf-8")
             self.assertEqual([post["sender"] for post in posts], senders)
             self.assertEqual(posts[1]["duplicate_of"], 1)
-            writer.assert_any_call("CENTRAL HOSPITAL", messages[:2])
+            self.assertEqual(writer.call_args_list[0].args, ("CENTRAL HOSPITAL", messages[:2]))
+            writer_options = writer.call_args_list[0].kwargs
+            self.assertTrue(writer_options["include_resources"])
+            self.assertEqual([post["id"] for post in writer_options["posts"]], [1, 2])
+            self.assertTrue(all("sender" not in post for post in writer_options["posts"]))
             self.assertIn("2 messages: #1, #2", report)
             self.assertIn("1 message: #3", report)
             self.assertIn("Damage: Its stairwell collapsed. (#2)", report)
@@ -97,6 +191,23 @@ class IntegrationTest(unittest.TestCase):
             self.assertNotIn("Maya Chen", notes)
             self.assertNotIn(senders[-1], notes)
 
+
+    def test_report_keeps_cited_offers_deliveries_and_distinct_requests(self):
+        posts = [
+            {"id": 1, "kind": "request", "text": "We need 20 blankets at Oak Center."},
+            {"id": 2, "kind": "offer", "text": "We can offer 15 blankets at Oak Center."},
+            {"id": 3, "kind": "report", "text": "We delivered 5 blankets to Oak Center."},
+            {"id": 4, "kind": "request", "text": "We still need 10 blankets at Oak Center."},
+        ]
+        with patch.object(report_writer.ollama, "generate", return_value=SimpleNamespace(response="{}")):
+            section = main.verified_section("OAK CENTER", posts)
+        self.assertEqual(section, {
+            "Needs": ["We need 20 blankets at Oak Center. (#1)",
+                      "We still need 10 blankets at Oak Center. (#4)"],
+            "Damage": [],
+            "Offers": ["We can offer 15 blankets at Oak Center. (#2)"],
+            "Deliveries": ["We delivered 5 blankets to Oak Center. (#3)"],
+        })
 
     def test_report_failure_leaves_saved_posts_for_a_report_only_retry(self):
         with TemporaryDirectory() as scratch:
@@ -281,10 +392,11 @@ class SavedRunRegressionTest(unittest.TestCase):
         with patch.object(privacy.ollama, "generate", return_value=response):
             redacted = privacy.redact(post)["redacted_text"]
         self.assertEqual(redacted, post)
-        with patch.object(main, "write_incident") as writer:
+        with patch.object(report_writer.ollama, "generate", return_value=SimpleNamespace(response="{}")):
             section = main.verified_section("RIVERSIDE PARK", [{"id": 16, "text": redacted}])
-        writer.assert_not_called()
-        self.assertEqual(section, {"Needs": [f"{post} (#16)"], "Damage": []})
+        self.assertEqual(section, {
+            "Needs": [f"{post} (#16)"], "Damage": [], "Offers": [], "Deliveries": []
+        })
 
     def test_water_requests_stay_with_the_groups_they_name(self):
         from llm import duplicates, sorter

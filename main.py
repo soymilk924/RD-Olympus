@@ -8,8 +8,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from llm.details import extract_details
-from llm.duplicates import find_duplicate, normalize_text
-from llm.fact_check import check_report, has_damage_evidence
+from llm.duplicates import find_duplicate
+from llm.fact_check import check_report
 from llm.language import process_post
 from llm.privacy import redact
 from llm.report_writer import write_incident
@@ -20,6 +20,7 @@ UNKNOWN_AREA = "Place not given"
 REPORT_FILE = "report.txt"
 REVIEW_FILE = "review_notes.txt"
 CHECKPOINT_FILE = ".batch_checkpoint.json"
+REPORT_CATEGORIES = {"needs": "Needs", "damage": "Damage", "offers": "Offers", "deliveries": "Deliveries"}
 
 
 def area_name(post):
@@ -87,74 +88,87 @@ def group_by_area(posts):
     return areas
 
 
-_REPORT_PLACEHOLDER = re.compile(r"\[(?:NAME|PHONE|EMAIL)\]", re.IGNORECASE)
-_RESOURCE = re.compile(
-    r"\b(?:need|send|bring|deliver|provide) (water|food|medicine|blankets|shelter|rescue)\b"
-)
+def incident_message(post):
+    """Copy the redacted fields used by the report writer and Q&A."""
+    return {
+        "id": post["id"],
+        "text": post["text"],
+        "kind": post.get("kind"),
+        "need_type": post.get("need_type"),
+        "places": list(post.get("places", [])),
+        "needs": list(post.get("needs", [])),
+        "amounts": list(post.get("amounts", [])),
+        "times": list(post.get("times", [])),
+    }
 
 
-def source_need(text):
-    normalized = normalize_text(text)
-    matches = set(_RESOURCE.findall(normalized))
-    return next(iter(matches)) if len(matches) == 1 else None
+def qa_incidents(posts):
+    """Build the proposed run_session(incidents) input from reportable saved posts.
+
+    Each incident has an incident_id, area, and a list of source messages.
+    Messages carry the redacted text and extracted fields used to answer questions.
+    """
+    if not isinstance(posts, list) or any(not isinstance(post, dict) for post in posts):
+        raise ValueError("Expected a list of saved messages.")
+
+    return [
+        {
+            "incident_id": incident[0]["duplicate_of"] or incident[0]["id"],
+            "area": area,
+            "messages": [incident_message(post) for post in incident],
+        }
+        for area, incidents in group_by_area(posts).items()
+        for incident in incidents
+    ]
+
+
+def run_qa():
+    """Start a Q&A session using the current log and return to the main prompt."""
+    try:
+        incidents = qa_incidents(load_data("posts.json"))
+    except FileNotFoundError:
+        incidents = []
+    except (OSError, ValueError, KeyError, TypeError):
+        print("Could not read saved incidents for Q&A. Check data/posts.json.")
+        return
+
+    if not incidents:
+        print("No reportable incidents yet. Process messages before starting Q&A.")
+        return
+
+    try:
+        from llm.follow_up import run_session
+    except ImportError:
+        print("Follow-up Q&A module is unavailable.")
+        return
+
+    try:
+        run_session(incidents)
+    except (EOFError, KeyboardInterrupt):
+        print()
+    except (ValueError, ConnectionError):
+        print("The Q&A session could not continue. Try starting it again.")
+
+
+_REPORT_PLACEHOLDER = re.compile(r"\[(?:NAME|PERSON|PHONE|EMAIL)\]", re.IGNORECASE)
 
 
 def verified_section(area, incident):
-    evidence = [{"id": post["id"], "text": post["text"]} for post in incident]
+    posts = [incident_message(post) for post in incident]
+    evidence = [{"id": post["id"], "text": post["text"]} for post in posts]
     texts = list(dict.fromkeys(post["text"] for post in evidence))
-    lines = {"Needs": [], "Damage": []}
-    seen = set()
-    covered_needs = set()
-
-    def add_claim(text, *, source_ids=None):
-        if _REPORT_PLACEHOLDER.search(text):
-            return
-        if has_damage_evidence(text):
-            category = "Damage"
-        else:
-            # A shortage or request can be mislabeled in the draft.
-            category = "Needs"
-        key = text.casefold().rstrip(".!?: ")
-        resource = source_need(text) if category == "Needs" else None
-        if key in seen or (resource and resource in covered_needs):
-            return
-        if source_ids is None:
-            checked = check_report(text, evidence)["claims"]
-            if len(checked) != 1 or checked[0]["status"] != "supported":
-                return
-            source_ids = checked[0]["post_ids"]
-        seen.add(key)
-        if resource:
-            covered_needs.add(resource)
-        ids = ", ".join(f"#{post_id}" for post_id in source_ids)
-        lines[category].append(f"{text} ({ids})")
-
-    # Lead with a source sentence for an explicitly stated supply or rescue
-    # request. Prefer a witness that gives the affected count.
-    source_sentences = {}
-    for post in evidence:
-        for sentence in split_sentences(post["text"]):
-            if not _REPORT_PLACEHOLDER.search(sentence):
-                source_sentences.setdefault(sentence, []).append(post["id"])
-    for sentence in sorted(
-        source_sentences,
-        key=lambda text: not any(word.isdigit() for word in normalize_text(text).split()),
-    ):
-        if source_need(sentence):
-            add_claim(sentence, source_ids=source_sentences[sentence])
-
-    if len(source_sentences) == 1 and covered_needs:
-        return lines
-
-    section = write_incident(area, texts)
-    for sentences in section.values():
-        for draft in sentences:
+    section = write_incident(area, texts, posts=posts, include_resources=True)
+    lines = {label: [] for label in REPORT_CATEGORIES.values()}
+    for category, label in REPORT_CATEGORIES.items():
+        for draft in section.get(category, []):
             for sentence in split_sentences(draft):
-                # A fuller source sentence for this resource is already cited.
-                draft_topics = set(normalize_text(sentence).split())
-                if draft_topics & covered_needs and not has_damage_evidence(sentence):
+                if _REPORT_PLACEHOLDER.search(sentence):
                     continue
-                add_claim(sentence)
+                checked = check_report(sentence, evidence)["claims"]
+                if len(checked) != 1 or checked[0]["status"] != "supported":
+                    continue
+                ids = ", ".join(f"#{post_id}" for post_id in checked[0]["post_ids"])
+                lines[label].append(f"{sentence} ({ids})")
     return lines
 
 
@@ -184,7 +198,7 @@ def build_report(posts=None, *, progress=False):
                 raise ValueError(f"Incident {incident_number} ({incident_label}): {error}") from error
             if not any(section.values()):
                 if progress:
-                    print("  No verified needs or damage for this group.", flush=True)
+                    print("  No verified claims for this group.", flush=True)
                 continue
             label = "message" if count == 1 else "messages"
             area_lines.append(f"{count} {label}: {ids}")
@@ -309,7 +323,7 @@ def main(argv=None):
             parser.exit(1, f"{parser.prog}: {error}\n")
         return
 
-    print("ReliefDesk. Type a post, demo, report, or quit. Nothing is sent to responders.")
+    print("ReliefDesk. Type a post, demo, report, qa, or quit. Nothing is sent to responders.")
     while True:
         try:
             message = input("\n> ").strip()
@@ -320,6 +334,8 @@ def main(argv=None):
         if message.lower() == "demo":
             for case in load_data("cases.json")["cases"]:
                 run(case["post"])
+        elif message.lower() == "qa":
+            run_qa()
         elif message:
             run(message)
 
