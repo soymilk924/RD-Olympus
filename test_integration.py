@@ -14,7 +14,7 @@ from llm import details, fact_check, privacy, report_writer, utils
 
 
 class FollowUpIntegrationTest(unittest.TestCase):
-    def test_qa_hands_off_reportable_incidents_and_returns_to_prompt(self):
+    def test_qa_hands_off_redacted_posts_and_returns_to_prompt(self):
         fields = {
             "route": "report",
             "places": ["Central Hospital"],
@@ -33,17 +33,19 @@ class FollowUpIntegrationTest(unittest.TestCase):
              "text": "Volunteers can offer 5 liters of drinking water at Central Hospital."},
             {**fields, "id": 3, "duplicate_of": None,
              "kind": "report", "text": "A stairwell collapsed at Central Hospital."},
-            {"id": 4, "route": "review", "text": "Only for authorities."},
-            {"id": 5, "route": "unusual", "text": "Unrelated question."},
+            {"id": 4, "route": "review", "text": "An unverified story.",
+             "sender": "555-0144"},
+            {"id": 5, "route": "unusual", "text": "Unrelated question.",
+             "sender": "555-0145"},
         ]
         original = json.loads(json.dumps(posts))
         sessions = []
 
-        def run_session(incidents):
-            sessions.append(incidents)
+        def run_follow_up(posts):
+            sessions.append(posts)
             self.assertEqual(input("Q&A> "), "exit")
 
-        provider = SimpleNamespace(run_session=run_session)
+        provider = SimpleNamespace(run_follow_up=run_follow_up)
         with (
             patch.dict("sys.modules", {"llm.follow_up": provider}),
             patch("builtins.input", side_effect=["QA", "exit", "report", "quit"]),
@@ -59,24 +61,29 @@ class FollowUpIntegrationTest(unittest.TestCase):
         report.assert_called_once_with(posts)
         self.assertEqual(posts, original)
         self.assertEqual(len(sessions), 1)
-        incidents = sessions[0]
-        self.assertEqual([incident["incident_id"] for incident in incidents], [1, 3])
-        self.assertEqual([incident["area"] for incident in incidents], ["CENTRAL HOSPITAL"] * 2)
-        self.assertEqual(incidents[0]["messages"], [
+        sent = sessions[0]
+        self.assertEqual(sent[:2], [
             {"id": 1, "text": posts[0]["text"], "kind": "request", "need_type": "food_water",
+             "route": "report", "duplicate_of": None, "urgency": None,
              "places": ["Central Hospital"], "needs": ["drinking water"],
              "amounts": ["10 liters"], "times": []},
             {"id": 2, "text": posts[1]["text"], "kind": "offer", "need_type": "food_water",
+             "route": "report", "duplicate_of": 1, "urgency": None,
              "places": ["Central Hospital"], "needs": ["drinking water"],
              "amounts": ["5 liters"], "times": []},
         ])
-        self.assertEqual([message["id"] for message in incidents[1]["messages"]], [3])
+        self.assertEqual(sent[2]["id"], 3)
+        self.assertIsNone(sent[2]["duplicate_of"])
+        self.assertEqual(sent[3:], [
+            {"id": 4, "route": "review", "text": "An unverified story."},
+            {"id": 5, "route": "unusual", "text": "Unrelated question."},
+        ])
 
     def test_qa_handles_missing_empty_and_invalid_logs(self):
         for saved_log, expected in [
-            (None, "No reportable incidents yet"),
-            ("[]", "No reportable incidents yet"),
-            ('[{"route": "review"}]', "No reportable incidents yet"),
+            (None, "No processed messages yet"),
+            ("[]", "No processed messages yet"),
+            ('[{"route": "review"}]', "Could not read saved incidents"),
             ("{invalid json", "Could not read saved incidents"),
             ("{}", "Could not read saved incidents"),
         ]:

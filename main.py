@@ -102,48 +102,49 @@ def incident_message(post):
     }
 
 
-def qa_incidents(posts):
-    """Build the proposed run_session(incidents) input from reportable saved posts.
-
-    Each incident has an incident_id, area, and a list of source messages.
-    Messages carry the redacted text and extracted fields used to answer questions.
-    """
+def qa_posts(posts):
+    """Copy redacted posts and routing information for run_follow_up."""
     if not isinstance(posts, list) or any(not isinstance(post, dict) for post in posts):
         raise ValueError("Expected a list of saved messages.")
 
-    return [
-        {
-            "incident_id": incident[0]["duplicate_of"] or incident[0]["id"],
-            "area": area,
-            "messages": [incident_message(post) for post in incident],
-        }
-        for area, incidents in group_by_area(posts).items()
-        for incident in incidents
-    ]
+    safe_posts = []
+    for post in posts:
+        route = post.get("route", "report")
+        safe_post = {"id": post["id"], "text": post["text"], "route": route}
+        if route == "report":
+            safe_post.update(incident_message(post))
+            safe_post.update(
+                duplicate_of=post.get("duplicate_of"),
+                kind=post.get("kind") or "report",
+                need_type=post.get("need_type") or "other",
+                urgency=post.get("urgency"),
+            )
+        safe_posts.append(safe_post)
+    return safe_posts
 
 
 def run_qa():
     """Start a Q&A session using the current log and return to the main prompt."""
     try:
-        incidents = qa_incidents(load_data("posts.json"))
+        posts = qa_posts(load_data("posts.json"))
     except FileNotFoundError:
-        incidents = []
+        posts = []
     except (OSError, ValueError, KeyError, TypeError):
         print("Could not read saved incidents for Q&A. Check data/posts.json.")
         return
 
-    if not incidents:
-        print("No reportable incidents yet. Process messages before starting Q&A.")
+    if not posts:
+        print("No processed messages yet. Process messages before starting Q&A.")
         return
 
     try:
-        from llm.follow_up import run_session
+        from llm.follow_up import run_follow_up
     except ImportError:
         print("Follow-up Q&A module is unavailable.")
         return
 
     try:
-        run_session(incidents)
+        run_follow_up(posts)
     except (EOFError, KeyboardInterrupt):
         print()
     except (ValueError, ConnectionError):

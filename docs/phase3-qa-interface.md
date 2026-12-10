@@ -1,66 +1,65 @@
 # Follow-up Q&A integration
 
-The proposed Python entry point is `llm.follow_up.run_session(incidents)`. The
-`qa` command in `main.py` loads the current processed message log, prepares
-incident data, calls `run_session`, and resumes its prompt when the function
-returns. The Q&A module owns questions, conversation history, reset, exit, and
-direct model calls through `ollama.chat()`. The callable name and module path
-can be adjusted in `main.run_qa()` when Angie's implementation is available.
+Type `qa` at the ReliefDesk prompt after processing messages. The command in
+`main.py` loads the saved posts and calls `llm.follow_up.run_follow_up(posts)`.
+The module handles the conversation through `ollama.chat()`. Type `reset` to
+clear the conversation or `exit` to return to the ReliefDesk prompt. A session
+reads the saved posts directly and does not rebuild the report.
 
-## Sample input
+## Data passed to Q&A
 
-`incidents` is a list of dictionaries. The JSON below shows the corresponding
-values for a request and an offer linked to the same incident.
+The input is a list of redacted post dictionaries. Here is a request and an
+offer linked to the same incident.
 
 ```json
 [
   {
-    "incident_id": 1,
-    "area": "CENTRAL HOSPITAL",
-    "messages": [
-      {
-        "id": 1,
-        "text": "Central Hospital needs 10 liters of drinking water.",
-        "kind": "request",
-        "need_type": "food_water",
-        "places": ["Central Hospital"],
-        "needs": ["drinking water"],
-        "amounts": ["10 liters"],
-        "times": []
-      },
-      {
-        "id": 2,
-        "text": "Volunteers can offer 5 liters of drinking water at Central Hospital.",
-        "kind": "offer",
-        "need_type": "food_water",
-        "places": ["Central Hospital"],
-        "needs": ["drinking water"],
-        "amounts": ["5 liters"],
-        "times": []
-      }
-    ]
+    "id": 1,
+    "text": "Central Hospital needs 10 liters of drinking water.",
+    "route": "report",
+    "duplicate_of": null,
+    "kind": "request",
+    "need_type": "food_water",
+    "urgency": "high",
+    "places": ["Central Hospital"],
+    "needs": ["drinking water"],
+    "amounts": ["10 liters"],
+    "times": []
+  },
+  {
+    "id": 2,
+    "text": "Volunteers can offer 5 liters of drinking water at Central Hospital.",
+    "route": "report",
+    "duplicate_of": 1,
+    "kind": "offer",
+    "need_type": "food_water",
+    "urgency": "normal",
+    "places": ["Central Hospital"],
+    "needs": ["drinking water"],
+    "amounts": ["5 liters"],
+    "times": []
   }
 ]
 ```
 
-The incident ID is the root post ID. Use message IDs as source references and
-keep separate incidents in the same area distinct. Treat `kind` as the message
-type. In these examples, the same resource appears in `needs` for both the
-request and the offer. Missing extracted lists are empty. Older posts may have
-a missing `kind` or `need_type`, represented as `None` in Python.
+The Q&A module groups reportable posts by `duplicate_of` or the original
+post ID. It uses `kind` to distinguish requests from offers. Review and unusual
+messages carry only their ID, route, and redacted text so the module can count
+them and distinguish them from confirmed incidents.
 
-The handoff contains reportable posts only. It uses the existing redacted text
-and details extracted from that text. It excludes raw incoming messages, sender
-identifiers, phone-network locations, and posts routed to the review side note.
-A Q&A session reads the saved posts directly and does not rebuild the report.
+The handoff excludes raw incoming messages, sender identifiers, and
+phone-network locations. See [Angie's module handover](../FOLLOW_UP_QA.md) for
+conversation behavior and limitations.
 
-## Integration check
+## Integration checks
 
 ```sh
 python3 -B -m unittest test_integration.FollowUpIntegrationTest -v
+python3 -B test_follow_up.py --offline
 ```
 
-These tests substitute a Q&A callable and verify the data passed to it and
-the return to the main prompt. After the real module is integrated, enter `qa`
-after processing test messages, ask about the amount requested, follow up
-about the amount offered, and exit back to the main prompt.
+To try the integrated terminal with sample data, use an isolated checkout with
+`data/follow_up_sample_posts.json` copied to `data/posts.json`. Run
+`python3 main.py`, type `qa`, ask what happened at Roosevelt Community Center,
+then ask how many families need food there. Type `reset` or `exit` to verify
+the session controls. Keep the sample posts in the test checkout.
