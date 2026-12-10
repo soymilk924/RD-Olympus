@@ -70,6 +70,21 @@ _REQUEST = re.compile(
     r"does anyone have|trapped|stranded|injured|hungry|thirsty|"
     r"rescue|in labor)\b|^(?:please\s+)?(?:send|bring|deliver|provide)\b", re.I
 )
+# An explicit assistance request takes priority over incidental damage context.
+_ASSISTANCE_REQUEST = re.compile(
+    r"\b(?:need(?:s|ed|ing)?|require(?:s|d)?|request(?:s|ed|ing)?)\b|"
+    r"^(?:please\s+)?(?:rescue|send|bring|deliver|provide)\b", re.I
+)
+_RISING_WATER = re.compile(
+    r"\b(?:water(?: levels?)?|floodwaters?)\s+"
+    r"(?:(?:is|are|was|were|still|may|might|could|be|not|reportedly|possibly|"
+    r"rapidly|steadily)\s+)*rising\b", re.I
+)
+_MEDICAL_STATUS = re.compile(
+    r"\b(?:has|have|had|with)\s+(?:(?:no|possible|suspected)\s+)?diabetes\b|"
+    r"\b(?:is|are|be)\s+(?:not\s+)?diabetic\b", re.I
+)
+
 _RESOURCE = re.compile(
     r"\b(?:water|food|meals?|medicine|medication|medical|insulin|shelter|"
     r"housing|tents?|blankets?|supplies|electricity|power|rescue|transportation|"
@@ -187,6 +202,16 @@ def _source_clauses(text):
                 r"^\[(?:NAME|PERSON)\]\s+(?:reports?|says?)\s+(?:that\s+)?",
                 "", clause, flags=re.I,
             )
+            # A role remains a complete anonymous subject after removing its
+            # adjacent identity marker. Do not delete markers in arbitrary text
+            # or guess missing names, subjects, contacts, or medical facts.
+            clause = re.sub(
+                r"^((?:my|our|the|a|an)\s+(?:father|mother|parent|brother|sister|"
+                r"child|son|daughter|patient|resident|person|neighbor))"
+                r"\s+\[(?:NAME|PERSON)\](?=\s+(?:is|was|has|had|does|did|"
+                r"may|might|could|will|can)\b)",
+                r"\1", clause, flags=re.I,
+            )
             # A separate trailing measurement/contact clause can be omitted safely.
             parts = re.split(r",\s*(?=(?:measuring|width|depth|length|contact|call|email)\b)",
                              clause, maxsplit=1, flags=re.I)
@@ -206,9 +231,12 @@ def _category(clause, hints):
         return "offer"
     if _DELIVERY.search(clause) and not request:
         return "delivery"
-    if _DAMAGE.search(clause):
+    if _ASSISTANCE_REQUEST.search(clause):
+        return "needs"
+    if _DAMAGE.search(clause) or _RISING_WATER.search(clause):
         return "damage"
-    if request or (re.search(r"\bno\b", clause, re.I) and _RESOURCE.search(clause)):
+    if (request or _MEDICAL_STATUS.search(clause)
+            or (re.search(r"\bno\b", clause, re.I) and _RESOURCE.search(clause))):
         return "needs"
     # Extracted resources help identify terse urgent messages, only when the
     # resource itself and the urgency are actually present in this clause.

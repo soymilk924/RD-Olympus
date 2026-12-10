@@ -426,6 +426,113 @@ class ResourceOutputTest(unittest.TestCase):
         self.model.assert_not_called()
 
 
+class TargetedSourceDetailTest(unittest.TestCase):
+    """Actual processed failures from the combined evaluation, kept self-contained."""
+
+    COLLAPSE_REQUESTS = [
+        "25 people are trapped in the collapsed parking garage at Union Station and need rescue.",
+        "Injured victims of the Union Station parking garage collapse need 2 ambulances.",
+        "Victims of the Union Station parking garage collapse still need 35 blankets before midnight.",
+        "The 25 victims of the Union Station parking garage collapse need 10 liters of water.",
+    ]
+    RISING_UPDATE = (
+        "Please rescue the people on the roof of Northgate Mall. "
+        "The water is still rising."
+    )
+    DIABETES_POST = (
+        "My father [NAME] is at Ballard Library and he has diabetes. "
+        "He ran out of insulin. My number is [PHONE]."
+    )
+    SAFE_MEDICAL = "My father is at Ballard Library and he has diabetes."
+
+    def setUp(self):
+        patcher = patch.object(writer.ollama, "generate",
+                               return_value=SimpleNamespace(response='{}'))
+        self.model = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_actual_collapse_requests_are_needs_with_all_source_details(self):
+        for text in self.COLLAPSE_REQUESTS:
+            with self.subTest(text=text):
+                self.assertEqual(writer.write_incident("Union Station", [text]),
+                                 {"needs": [text], "damage": []})
+
+    def test_structural_damage_sentence_remains_separate_from_request(self):
+        damage = "The parking garage at Union Station collapsed."
+        request = "The victims of the collapse need 2 ambulances."
+        result = writer.write_incident("Union Station", [damage + " " + request])
+        self.assertEqual(result, {"needs": [request], "damage": [damage]})
+
+    def test_damage_context_alone_does_not_become_a_request(self):
+        text = "The bridge collapsed while the rescue crew waited nearby."
+        self.assertEqual(writer.write_incident("River Road", [text]),
+                         {"needs": [], "damage": [text]})
+
+    def test_negated_uncertain_collapse_request_is_not_rewritten(self):
+        texts = ["Victims of the collapse may need 2 ambulances, but not food.",
+                 "Victims of the collapse do not need 35 blankets."]
+        result = writer.write_incident("Union Station", texts)
+        self.assertEqual(result, {"needs": texts, "damage": []})
+        self.assertFalse(writer._valid_section("Victims of the collapse need 35 blankets.", texts))
+
+    def test_actual_rising_water_update_survives_alongside_rescue_request(self):
+        self.assertEqual(writer.write_incident("Northgate Mall", [self.RISING_UPDATE]), {
+            "needs": ["Please rescue the people on the roof of Northgate Mall."],
+            "damage": ["The water is still rising."]
+        })
+        self.assertIn("The water is still rising.",
+                      writer.write_section("Northgate Mall", [self.RISING_UPDATE]))
+
+    def test_rising_water_negation_and_uncertainty_are_preserved(self):
+        for text in ("The water may still be rising.", "The water is not rising.",
+                     "Water levels are reportedly rising."):
+            with self.subTest(text=text):
+                self.assertEqual(writer.write_incident("Northgate Mall", [text]),
+                                 {"needs": [], "damage": [text]})
+
+    def test_actual_medical_description_is_retained_without_identity_or_contact(self):
+        result = writer.write_incident("Ballard Library", [self.DIABETES_POST])
+        self.assertEqual(result, {
+            "needs": [self.SAFE_MEDICAL, "He ran out of insulin."], "damage": []
+        })
+        section = writer.write_section("Ballard Library", [self.DIABETES_POST])
+        self.assertIn(self.SAFE_MEDICAL, section)
+        self.assertNotIn("[NAME]", section)
+        self.assertNotIn("[PHONE]", section)
+        self.assertNotIn("My number", section)
+
+    def test_safe_medical_role_retains_negation_uncertainty_and_quantities(self):
+        for text, expected in (
+            ("My father [NAME] may have diabetes.", "My father may have diabetes."),
+            ("The patient [PERSON] does not have diabetes.", "The patient does not have diabetes."),
+            ("My father [NAME] has diabetes and needs 2 insulin pens.",
+             "My father has diabetes and needs 2 insulin pens."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(writer.write_incident("Clinic", [text]),
+                                 {"needs": [expected], "damage": []})
+
+    def test_marker_removal_requires_a_known_complete_role(self):
+        for text in ("[NAME] has diabetes.", "John [NAME] has diabetes.",
+                     "My father [NAME] [PHONE] has diabetes."):
+            with self.subTest(text=text):
+                self.assertEqual(writer.write_incident("Clinic", [text]),
+                                 {"needs": [], "damage": []})
+        self.model.assert_not_called()
+
+    def test_targeted_fixes_preserve_contracts_and_do_not_mutate_posts(self):
+        texts = [self.COLLAPSE_REQUESTS[3], self.RISING_UPDATE, self.DIABETES_POST]
+        posts = [{"id": index + 1, "text": text, "kind": "request",
+                  "needs": [], "amounts": [], "places": [], "times": []}
+                 for index, text in enumerate(texts)]
+        before = deepcopy((texts, posts))
+        default = writer.write_incident("Source area", texts, posts=posts)
+        extended = writer.write_incident("Source area", texts, posts=posts, include_resources=True)
+        self.assertEqual(set(default), {"needs", "damage"})
+        self.assertEqual(extended, {**default, "offers": [], "deliveries": []})
+        self.assertEqual((texts, posts), before)
+
+
 LIVE_CASES = [
     ("medical", ["A patient at Oak Clinic needs medical assistance."],
      {"needs": ["A patient at Oak Clinic needs medical assistance."], "damage": []}),
