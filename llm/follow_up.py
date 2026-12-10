@@ -78,6 +78,8 @@ Rules:
 10. When asked what is happening somewhere, say what the messages report there: what people asked for,
     what was offered, and any damage. Do not answer with only incident or message counts.
 11. Mention the message numbers (like #3) that support your answer. Answer in 1 to 4 short sentences.
+12. Talk like a helpful coordinator, in plain words. Say "the messages", never "the fact sheet", and do not
+    repeat labels like "Incident 1" or "Categories".
 
 FACT SHEET
 {facts}"""
@@ -196,7 +198,7 @@ def build_fact_sheet(posts):
                      for incident in incidents if incident["requests"]]
     lines.extend(request_lines or ["  none"])
     lines.append("OFFERS (people OFFERING resources; these are NOT requests)")
-    offer_lines = [f"  {incident['area']}: {', '.join(incident['offers'])}"
+    offer_lines = [f"  Offered from or for {incident['area']}: {', '.join(incident['offers'])}"
                    f"{' - ' + ', '.join(incident['amounts']) if incident['amounts'] else ''} "
                    f"({', '.join('#' + str(i) for i in incident['ids'])})"
                    for incident in incidents if incident["offers"]]
