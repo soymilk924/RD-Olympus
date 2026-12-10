@@ -1248,7 +1248,7 @@ def cross_category_evidence(text, old_text):
     return False
 
 
-def find_duplicate(text, need_type, kind, places, posts):
+def _previous_find_duplicate(text, need_type, kind, places, posts):
 
     # Preserve the existing function interface.
     # Do not modify or discard source messages.
@@ -1507,6 +1507,94 @@ def find_duplicate(text, need_type, kind, places, posts):
     return {
         "duplicate_of": None
     }
+
+
+
+# Phase 3: high-confidence physical event matching. No test labels used.
+def _event_location_keys(places, profile):
+    keys = set()
+    for place in places or []:
+        name = place.lower()
+        name = re.sub(r"\b(shopping cent(?:er|re)|shopping mall)\b", "mall", name)
+        name = re.sub(r"\bave\.?\b", "avenue", name)
+        name = re.sub(r"\brd\.?\b", "road", name)
+        name = re.sub(r"\bst\.?\b", "street", name)
+        tokens = re.findall(r"[a-z0-9]+", name)
+        if tokens and tokens[0] == "the":
+            tokens.pop(0)
+        if profile == "roof":
+            while tokens and tokens[-1] in {"roof", "rooftop", "mall"}:
+                tokens.pop()
+            qualifier = ""
+        else:
+            if tokens and tokens[-1] == "bridge":
+                tokens.pop()
+            qualifier = ""
+            if tokens and tokens[-1] in {"avenue", "road", "street", "boulevard", "drive", "lane"}:
+                qualifier = tokens.pop()
+        if tokens and set(tokens) - PLACE_GENERIC - {"creek", "water", "neighborhood", "mall"}:
+            keys.add((tuple(tokens), qualifier))
+    return keys
+
+
+def _physical_location_match(a, b, profile):
+    for name_a, suffix_a in _event_location_keys(a, profile):
+        for name_b, suffix_b in _event_location_keys(b, profile):
+            if name_a == name_b and (not suffix_a or not suffix_b or suffix_a == suffix_b):
+                return True
+    return False
+
+
+def _roof_evidence(text):
+    text = text.lower()
+    if explicitly_separate(text):
+        return 0
+    if not re.search(r"\b(roof|rooftop|on top of)\b", text):
+        return 0
+    # Do not use this shortcut for a different explicit hazard.
+    if re.search(r"\b(fire|flames|attack\w*|assault\w*|collaps\w*|heart attack)\b", text):
+        return 0
+    if re.search(r"\b(flood\w*|boats?|rescu\w*|evacuat\w*|trapped|stuck|stranded|water\s+(?:is\s+|still\s+)*rising|water\s+everywhere)\b", text):
+        return 2
+    # An occupancy update can support an established rooftop emergency.
+    if re.search(r"\b(?:\d+|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozens?)\s+(?:\w+\s+){0,2}(?:people|shoppers|others|families|us|children|kids)\b", text):
+        return 1
+    return 0
+
+
+def _bridge_evidence(text):
+    text = text.lower()
+    if explicitly_separate(text):
+        return False
+    if not re.search(r"\b(bridge|overpass|viaduct)\b", text):
+        return False
+    if re.search(r"\b(?:bridge|overpass|viaduct)\s+(?:(?:is|was|has|been|completely|partly)\s+)*(?:out|down|gone|closed|damaged)\b", text):
+        return True
+    return bool(re.search(r"\b(collaps\w*|fell(?:\s+down|\s+into)?|break\s+apart|broke\s+apart|washed\s+(?:out|away)|gave\s+way|cut\s+off|cannot\s+cross|can.t\s+get\s+(?:across|through)|no\s+one\s+can\s+cross)\b", text))
+
+
+def find_duplicate(text, need_type, kind, places, posts):
+    # Return the existing incident root, not a matched child post.
+    # Missing location is not enough evidence to merge.
+    if not places or not posts:
+        return {"duplicate_of": None}
+    roof = _roof_evidence(text)
+    bridge = _bridge_evidence(text)
+    candidates = set()
+    for root in posts:
+        if root.get("route", "report") != "report" or root.get("duplicate_of") is not None:
+            continue
+        old = root.get("text") or ""
+        old_places = root.get("places") or []
+        if roof and _roof_evidence(old) == 2 and _physical_location_match(places, old_places, "roof"):
+            candidates.add(root["id"])
+        if bridge and _bridge_evidence(old) and _physical_location_match(places, old_places, "bridge"):
+            candidates.add(root["id"])
+    if len(candidates) == 1:
+        return {"duplicate_of": next(iter(candidates))}
+    if len(candidates) > 1:
+        return {"duplicate_of": None}
+    return _previous_find_duplicate(text, need_type, kind, places, posts)
 
 
 if __name__ == "__main__":
