@@ -1,4 +1,4 @@
-"""Checks a full ReliefDesk run against the answer key.
+﻿"""Checks a full ReliefDesk run against the answer key.
 
 How to use it:
   1. Start with an empty data/posts.json (it should contain just [])
@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 DATA = Path(__file__).parent / "data"
-SIDE_NOTE = DATA / "side_note.txt"   # change this if the team saves the side note somewhere else
+SIDE_NOTE = DATA / "review_notes.txt"   # change this if the team saves the side note somewhere else
 REPEATED = {"A": 20, "B": 15, "C": 10}
 SINGLES = ["D", "E", "F", "G"]
 UNUSUAL = ["U1", "U2"]
@@ -109,3 +109,4 @@ for detail in key["private_details"]:
 print("\nScore: " + str(passed) + "/" + str(passed + failed))
 print("Also read report.txt yourself: every fact must come from the messages, and each repeated")
 print("incident should say how many messages reported it.")
+

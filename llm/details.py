@@ -277,6 +277,132 @@ Output:</query>"""
     return prompt
 
 
+
+import re
+
+
+def evidence_words(text):
+    words = re.findall(r"[a-z0-9]+", text.casefold())
+
+    result = []
+
+    for word in words:
+        if len(word) > 4 and word.endswith("ies"):
+            word = word[:-3] + "y"
+        elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+
+        result.append(word)
+
+    return result
+
+
+def grounded_phrase(value, source):
+
+    phrase = " ".join(evidence_words(value))
+    text = " ".join(evidence_words(source))
+
+    return bool(phrase) and (
+        " " + phrase + " " in " " + text + " "
+    )
+
+
+def grounded_need(value, source):
+
+    need = value.casefold().strip()
+    text = source.casefold()
+
+    # Rising floodwater is not a drinking water request.
+    if need in {"water", "drinking water"}:
+        flood_context = re.search(
+            r"\b(flood\w*|rising water|water is rising|"
+            r"water still rising|water everywhere)\b", text
+        )
+
+        drinking_context = re.search(
+            r"\b(drinking water|thirsty|drink|"
+            r"need water|send water|bring water|"
+            r"no water|water supply)\b", text
+        )
+
+        if flood_context and not drinking_context:
+            return False
+
+    if grounded_phrase(value, source):
+        return True
+
+    # Allow supported, ordinary semantic equivalents.
+    equivalents = {
+        "food": r"\b(hungry|starving|meals?|haven't eaten)\b",
+        "drinking water": r"\b(thirsty|nothing to drink)\b",
+        "rescue": r"\b(trapped|stranded|evacuat\w*)\b",
+        "evacuation": r"\b(trapped|stranded|rescu\w*)\b",
+        "medical assistance": r"\b(doctor|ambulances?|medical help)\b",
+        "medical treatment": r"\b(doctor|medical care|medical help)\b",
+        "baby formula": r"\bformula for babies\b"
+    }
+
+    pattern = equivalents.get(need)
+
+    if pattern and re.search(pattern, text):
+        return True
+
+    stop = {"a", "an", "the", "for", "of", "to", "and"}
+
+    words = set(evidence_words(value)) - stop
+    source_words = set(evidence_words(source))
+
+    return bool(words) and words.issubset(source_words)
+
+
+def clean_extracted_details(post, answer):
+
+    result = {"kind": answer["kind"]}
+
+    for key in LIST_KEYS:
+
+        seen = set()
+        values = []
+
+        for item in answer[key]:
+
+            item = item.strip()
+
+            if not item:
+                continue
+
+            if item.casefold() in seen:
+                continue
+
+            if key == "needs":
+                valid = grounded_need(item, post)
+            else:
+                valid = grounded_phrase(item, post)
+
+            if valid:
+                values.append(item)
+                seen.add(item.casefold())
+
+        if key == "needs" and answer["kind"] == "request":
+
+            boat_request = re.search(
+                r"\b(?:waiting for|need|send|bring|requesting|please send)"
+                r"\s+(?:(?:a|some|more|\d+)\s+)?boats?\b",
+                post,
+                re.IGNORECASE
+            )
+
+            if boat_request and not any(
+                re.search(r"\bboats?\b", item, re.IGNORECASE)
+                for item in values
+            ):
+                values.append("boat")
+
+        result[key] = values
+
+    return result
+
+
 def extract_details(post):
     prompt = build_prompt(post)
     retry_prompt = (
@@ -305,10 +431,7 @@ def extract_details(post):
         ):
             continue
 
-        return {
-            "kind": answer["kind"],
-            **{key: [item.strip() for item in answer[key] if item.strip()] for key in LIST_KEYS},
-        }
+        return clean_extracted_details(post, answer)
 
     raise ValueError("Could not extract valid details after 3 tries")
 

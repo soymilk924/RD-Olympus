@@ -200,7 +200,7 @@ def write_reports(posts, *, progress=False):
     report = build_report(posts, progress=progress)
     notes = ["DRAFT side note for authorities. These reports need verification."]
     for post in posts:
-        if post.get("route") == "review":
+        if post.get("route") in ("review", "unusual"):
             notes.append(f"#{post['id']}: {post['text']}")
     (DATA_FOLDER / REPORT_FILE).write_text(report, encoding="utf-8")
     (DATA_FOLDER / REVIEW_FILE).write_text("\n".join(notes) + "\n", encoding="utf-8")
@@ -222,13 +222,27 @@ def load_messages(path):
 
 
 def save_checkpoint(path, source_hash, posts):
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:
-        temp_path = Path(temp.name)
-        try:
-            json.dump({"source": source_hash, "posts": posts}, temp, ensure_ascii=False)
+    temp_path = None
+
+    try:
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            delete=False
+        ) as temp:
+            temp_path = Path(temp.name)
+            json.dump(
+                {"source": source_hash, "posts": posts},
+                temp,
+                ensure_ascii=False
+            )
             temp.flush()
-            temp_path.replace(path)
-        finally:
+
+        temp_path.replace(path)
+
+    finally:
+        if temp_path is not None:
             temp_path.unlink(missing_ok=True)
 
 
