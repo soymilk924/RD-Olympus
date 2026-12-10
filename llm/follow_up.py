@@ -13,9 +13,11 @@ How it stays accurate:
       The LLM gets those numbers in a fact sheet and only has to read them.
     - The LLM only sees privacy-safe fields. Senders and phone locations are never sent to it.
     - Questions asking for names, phone numbers or other contact details are answered by code,
-      without asking the LLM.
+      without asking the LLM. So are questions about an unverified message: the reply always says
+      it is unverified and only in the side note.
     - Every answer is checked: numbers must appear in the fact sheet or in the question, and
-      no phone number or sender may appear. A bad answer is retried once, then replaced.
+      no phone number or sender may appear, and something that was only offered may not be called
+      a request. A bad answer is retried once, then replaced.
     - Answers that fail the check are never kept in the conversation history.
 
 Every user question goes through ollama.chat(), with the conversation history as a list of messages.
@@ -62,7 +64,8 @@ Rules:
 3. Copy numbers and units exactly as the fact sheet gives them. Use the counts the fact sheet gives;
    do not add up or estimate numbers yourself.
 4. Keep requests (people asking for help) and offers (people offering resources) separate.
-   Never call an offer a need.
+   Never call an offer a need. If asked whether something was requested and it was only offered,
+   say no one requested it and say who offered it.
 5. Unverified messages are not confirmed. If asked about one, say it is unverified and only listed
    in the side note for authorities.
 6. Unrelated messages are not relief needs. If asked about something only they mention, say the
@@ -72,10 +75,28 @@ Rules:
 9. Earlier answers in this chat may be wrong. Check every answer against the fact sheet again.
    Use earlier questions only to work out what "they", "that incident" or "there" refer to.
    If a new question is about something else, answer it on its own.
-10. Mention the message numbers (like #3) that support your answer. Answer in 1 to 4 short sentences.
+10. When asked what is happening somewhere, say what the messages report there: what people asked for,
+    what was offered, and any damage. Do not answer with only incident or message counts.
+11. Mention the message numbers (like #3) that support your answer. Answer in 1 to 4 short sentences.
 
 FACT SHEET
 {facts}"""
+
+
+KIND_LABELS = {
+    "request": "REQUEST - asking for help",
+    "offer": "OFFER - offering help, not asking",
+    "report": "REPORT - describing what happened",
+}
+STOPWORDS = set("""a an the and or but if of to in on at for from by with about into over after is are was
+were be been being do does did have has had what which who whom where when why how many much any some this
+that these those there their they them it its i we you he she his her our your my me us can could would
+should will shall may might must not no yes still really anyone someone people please tell know""".split())
+SENTENCE = re.compile(r"[^.!?\n]+")
+
+
+def content_words(text):
+    return {word for word in re.findall(r"[a-z]+", text.lower()) if len(word) > 3 and word not in STOPWORDS}
 
 
 def area_of(post):
@@ -164,7 +185,22 @@ def build_fact_sheet(posts):
             if incident["times"]:
                 lines.append(f"    Times given: {', '.join(incident['times'])}")
             for post in incident["posts"]:
-                lines.append(f"    #{post['id']} ({post.get('kind', 'report')}): {clean_text(post['text'])}")
+                label = KIND_LABELS.get(post.get("kind"), KIND_LABELS["report"])
+                lines.append(f"    #{post['id']} [{label}]: {clean_text(post['text'])}")
+
+    # The same requests and offers again as two plain lists, so they can't be mixed up.
+    lines.append("")
+    lines.append("REQUESTS (people ASKING for help)")
+    request_lines = [f"  {incident['area']}: {', '.join(incident['requests'])} "
+                     f"({', '.join('#' + str(i) for i in incident['ids'])})"
+                     for incident in incidents if incident["requests"]]
+    lines.extend(request_lines or ["  none"])
+    lines.append("OFFERS (people OFFERING resources; these are NOT requests)")
+    offer_lines = [f"  {incident['area']}: {', '.join(incident['offers'])}"
+                   f"{' - ' + ', '.join(incident['amounts']) if incident['amounts'] else ''} "
+                   f"({', '.join('#' + str(i) for i in incident['ids'])})"
+                   for incident in incidents if incident["offers"]]
+    lines.extend(offer_lines or ["  none"])
 
     lines.append("")
     lines.append("UNVERIFIED MESSAGES (hard to believe; kept out of the report, listed in the side note)")
@@ -181,9 +217,30 @@ def build_fact_sheet(posts):
     return "\n".join(lines)
 
 
-def check_answer(answer, facts, question, senders):
+def stem(word):
+    return word[:-1] if word.endswith("s") else word
+
+
+def offer_only_items(posts):
+    """Words for things that were only ever offered, never requested (like blankets)."""
+    offered, requested = set(), set()
+    for post in posts:
+        if post.get("route", "report") != "report":
+            continue
+        target = offered if post.get("kind") == "offer" else requested
+        for need in post.get("needs") or []:
+            target |= {stem(word) for word in content_words(need)}
+    return offered - requested
+
+
+def check_answer(answer, facts, question, senders, offer_only=()):
     """Returns a list of problems with an answer. An empty list means the answer can be used."""
     problems = []
+    for sentence in SENTENCE.findall(answer.lower()):
+        items = {stem(word) for word in content_words(sentence)} & set(offer_only)
+        denied = re.search(r"\b(no one|nobody|not|no|none|never|didn't|wasn't|weren't|isn't|aren't)\b", sentence)
+        if items and re.search(r"\b(request|need|asked|asking)", sentence) and "offer" not in sentence and not denied:
+            problems.append(f"it called an offer a request ({', '.join(sorted(items))} was only offered)")
     if not answer.strip():
         problems.append("the answer was empty")
     allowed = set(NUMBER.findall(facts)) | set(NUMBER.findall(question))
@@ -203,6 +260,8 @@ class FollowUpSession:
         self.senders = {str(post.get("sender") or "") for post in self.posts}
         self.facts = build_fact_sheet(self.posts) if self.posts else ""
         self.chat = chat or ollama.chat   # tests pass a fake chat function here
+        self.offer_only = offer_only_items(self.posts)
+        self.unverified = [post for post in self.posts if post.get("route") == "review"]
         self.history = []
 
     def reset(self):
@@ -220,6 +279,13 @@ class FollowUpSession:
             # Answered by code: the LLM never sees this request.
             self._remember(question, PRIVACY_REPLY)
             return PRIVACY_REPLY
+        unverified = self._unverified_match(question)
+        if unverified:
+            # Answered by code, so an unverified claim is never stated as fact.
+            reply = (f"That was only reported in unverified message #{unverified['id']}. It is kept out of the "
+                     "report and listed in the side note for authorities. It has not been confirmed.")
+            self._remember(question, reply)
+            return reply
 
         messages = [{"role": "system", "content": INSTRUCTIONS.format(facts=self.facts)}]
         messages += self.history[-2 * MAX_TURNS:]
@@ -235,7 +301,7 @@ class FollowUpSession:
                 return f"The model returned an error: {error}. Check that llama3.2 is installed (ollama pull llama3.2)."
             except Exception as error:   # connection refused, timeout, Ollama not running
                 return OLLAMA_DOWN_REPLY + f" ({type(error).__name__})"
-            problems = check_answer(answer, self.facts, question, self.senders)
+            problems = check_answer(answer, self.facts, question, self.senders, self.offer_only)
             if not problems:
                 self._remember(question, answer)
                 return answer
@@ -247,6 +313,16 @@ class FollowUpSession:
             ]
         self._remember(question, FALLBACK_REPLY)
         return FALLBACK_REPLY
+
+    def _unverified_match(self, question):
+        """The unverified message a question is clearly about (2+ shared key words), or None."""
+        asked = content_words(question)
+        best, best_overlap = None, 1
+        for post in self.unverified:
+            overlap = len(asked & content_words(post.get("text", "")))
+            if overlap > best_overlap:
+                best, best_overlap = post, overlap
+        return best
 
     def _remember(self, question, answer):
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]

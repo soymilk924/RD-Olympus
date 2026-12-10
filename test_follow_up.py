@@ -101,6 +101,17 @@ def offline_checks():
     record(part, "an answer leaking a phone number is replaced and never saved in history",
            reply == FALLBACK_REPLY and "555" not in json.dumps(session.history), reply)
 
+    chat = FakeChat("#9 requested blankets.", "No. Blankets were only offered, in #9.")
+    session = FollowUpSession(POSTS, chat=chat)
+    reply = session.ask("Did anyone request blankets?")
+    record(part, "an answer calling an offer a request is caught and asked again",
+           reply == "No. Blankets were only offered, in #9." and len(chat.calls) == 2, reply)
+
+    session = FollowUpSession(POSTS, chat=FakeChat())
+    reply = session.ask("Did a giant octopus knock down the Space Needle?")
+    record(part, "a question about an unverified message is answered by code as unverified",
+           "unverified message #15" in reply and not session.chat.calls, reply)
+
     chat = FakeChat("Rescue at Northgate Mall (#1).")
     session = FollowUpSession(POSTS, chat=chat)
     session.ask("Which areas need rescue?")
@@ -154,7 +165,8 @@ LIVE_CASES = [
     ("exact quantity and place of an offer",
      [("How many blankets were offered, and where?", {"all": ["50", "roosevelt"]})]),
     ("offer is not treated as a request",
-     [("Did anyone request blankets?", {"all": ["offer"], "none": ["yes, blankets were requested"]})]),
+     [("Did anyone request blankets?", {"all": [["offer", "no one requested", "nobody requested", "no request", "not requested", "wasn't requested", "were not requested"]],
+       "none": ["yes, blankets were requested", "yes, someone requested"]})]),
     ("exact quantity of meals",
      [("How many hot meals were offered?", {"all": ["200"]})]),
     ("incident count: messages about one incident",

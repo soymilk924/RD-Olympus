@@ -33,9 +33,11 @@ that calls `run_follow_up()` after posts exist. No report has to be generated fi
 - Python groups posts into incidents (a post plus its `duplicate_of` posts, the same rule as
   `group_by_area` in main.py) and works out every count. These go into a fact sheet.
 - The fact sheet and the conversation history go to `ollama.chat()` (llama3.2, temperature 0).
-- Questions asking for names, phone numbers or contact details are answered by code.
+- Questions asking for names, phone numbers or contact details are answered by code, and so are
+  questions about an unverified message (the reply always says it is unverified).
 - Each answer is checked: every number must appear in the fact sheet or the question, and no
-  phone number, email or sender may appear. A failed answer is retried once, then replaced with
+  phone number, email or sender may appear, and an item that was only offered may not be called
+  a request. A failed answer is retried once, then replaced with
   "I couldn't give a reliable answer". Failed answers are never kept in the history.
 - History keeps the last 6 question/answer pairs and is cleared by `reset`.
 
