@@ -270,7 +270,6 @@ The 52-message test contains three repeated incidents with intended counts of 20
 - Q&A uses extracted fields as well as redacted text. Its numeric-membership check cannot prove that quantities belong to the correct resource or that every sentence is supported; citations are requested but not enforced by that check.
 - Source selection may omit unusual wording or unsafe mixed clauses and retain paraphrased duplicates. Conflicting updates are not reconciled automatically.
 - The saved log retains sender metadata and is not intended for public distribution. Privacy safeguards can miss or over-redact information.
-- `FOLLOW_UP_QA.md` still suggests an `ask` command or `--ask` flag; the implemented entry point is `qa`, as documented in `docs/phase3-qa-interface.md`.
 - Final combined end-to-end validation remains pending. The recording demonstrates the workflow but is not a guarantee of factual accuracy on other inputs.
 
 ## Data attribution
