@@ -252,6 +252,7 @@ def save_checkpoint(path, source_hash, posts):
                 temp,
                 ensure_ascii=False
             )
+            temp.flush()
 
         temp_path.replace(path)
 

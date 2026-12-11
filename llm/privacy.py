@@ -176,6 +176,54 @@ def identify_personal_details(text):
     return answer
 
 
+
+def is_public_place_match(match):
+    """Protect a place occurrence, not every occurrence of a name."""
+
+    before = match.string[:match.start()]
+    value = match.group()
+    after = match.string[match.end():]
+
+    facility = (
+        r"(?:mall|shopping cent(?:er|re)|community cent(?:er|re)|"
+        r"hospital|library|school|station|airport|bridge)"
+    )
+
+    # Explicit personal or contact context takes priority.
+    if re.search(
+        r"\b(?:my name is|i am|i'm|this is|contact|call|"
+        r"mr\.?|mrs\.?|ms\.?|dr\.?|named)\s*:?\s*$",
+        before, re.IGNORECASE
+    ):
+        return False
+
+    tail = re.match(
+        r"\s+" + facility + r"\b",
+        after, re.IGNORECASE
+    )
+
+    if tail:
+        after = after[tail.end():]
+    elif not re.search(
+        r"\s+" + facility + r"$",
+        value, re.IGNORECASE
+    ):
+        return False
+
+    return bool(
+        re.search(
+            r"\b(?:at|in|inside|outside|near|from|of|to|on)\s+(?:the\s+)?$",
+            before, re.IGNORECASE
+        )
+        or re.match(
+            r"\s+(?:(?:is|was|has been|became)\s+)?"
+            r"(?:flooded|flooding|closed|damaged|collapsed|destroyed|"
+            r"on fire|surrounded by|evacuated)\b",
+            after, re.IGNORECASE
+        )
+    )
+
+
 def redact(text):
     answer = identify_personal_details(text)
 
@@ -193,7 +241,7 @@ def redact(text):
     # A name after a clear contact label is a useful extra check.
     name_word = r"(?:[A-Z][a-z]+(?:[-'][A-Z][a-z]+)*|[A-Z]\.)"
     contact_pattern = (r"(?:My name is |my name is |Contact: ?|Contact |contact: ?|contact |"
-                       r"Thanks, )(" + name_word + r"(?: " + name_word + r"){1,3})")
+                       r"Thanks, |Report by |report by |Reported by |reported by )(" + name_word + r"(?: " + name_word + r"){1,3})")
     for name in re.findall(contact_pattern, text):
         if not any(contains_item(place, name) or contains_item(name, place) for place in places
                    if place.lower() != name.lower()):
@@ -204,14 +252,34 @@ def redact(text):
     # Replace only the verified items in the original text, not the whole post.
     redacted_text = text
     items_hidden = 0
+
+    reporter_pattern = (
+        r"(?i:\breport(?:ed)?\s+by\s+)"
+        r"((?:[A-Z]\.\s*){1,3}[A-Z][a-z]+)"
+        r"(?=\s*(?:[.,;!?]|$))"
+    )
+
+    redacted_text, count = re.subn(
+        reporter_pattern,
+        lambda m: m.group(0)[:m.start(1)-m.start()] + "[NAME]",
+        redacted_text
+    )
+    items_hidden += count
+
     for key in ["emails", "phones", "names"]:
         items = sorted(set(item.strip() for item in answer[key]), key=len, reverse=True)
         for item in items:
             if should_hide(item, key, text, places):
                 pattern = r"(?<!\w)" + re.escape(item) + r"(?!\w)"
-                redacted_text, count = re.subn(pattern, PLACEHOLDERS[key],
-                                              redacted_text, flags=re.IGNORECASE)
-                items_hidden += count
+                matches = list(re.finditer(pattern, redacted_text, re.IGNORECASE))
+                for match in reversed(matches):
+                    if key == "names" and is_public_place_match(match):
+                        continue
+                    redacted_text = (
+                        redacted_text[:match.start()] + PLACEHOLDERS[key]
+                        + redacted_text[match.end():]
+                    )
+                    items_hidden += 1
 
     return {"redacted_text": redacted_text, "items_hidden": items_hidden}
 

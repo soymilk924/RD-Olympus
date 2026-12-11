@@ -352,14 +352,17 @@ class SavedRunRegressionTest(unittest.TestCase):
             {"language": "Spanish"},
             {"english": english.replace("30", "thirty")},
             {"english": english},
+            {"english": english},
         ]
         with patch.object(language.ollama, "generate", side_effect=map(self.response, responses)) as generate:
             result = language.process_post(post)
 
         self.assertEqual(result, {"language": "Spanish", "english": english, "translated": True})
-        retry = generate.call_args.kwargs
+        self.assertEqual(generate.call_count, 4)
+        retry = generate.call_args_list[2].kwargs
         self.assertIn('required digit sequences are ["30"]', retry["prompt"])
         self.assertEqual(retry["format"], language.TRANSLATION_SCHEMA)
+        self.assertIn("translation reviewer", generate.call_args.kwargs["prompt"])
 
     def test_52_rejects_the_fabricated_translation_and_routes_original(self):
         from llm import language
