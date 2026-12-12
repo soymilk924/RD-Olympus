@@ -79,6 +79,40 @@ class FollowUpIntegrationTest(unittest.TestCase):
             {"id": 5, "route": "unusual", "text": "Unrelated question."},
         ])
 
+    def test_qa_uses_source_text_for_requests_instead_of_extracted_context(self):
+        from llm import follow_up
+
+        posts = [
+            {"id": 21, "kind": "request", "places": ["Northgate Mall"],
+             "text": "Please send a boat for 60 people.", "needs": ["boat", "60 people"]},
+            {"id": 22, "kind": "request", "duplicate_of": 21,
+             "text": "Please rescue the people. Water is rising.", "needs": ["rescue", "water"]},
+            {"id": 46, "kind": "report", "duplicate_of": 21,
+             "text": "Still 60 people on the roof.", "needs": ["people"]},
+        ]
+        answer = "People asked for a boat (#21) and rescue (#22)."
+        run_follow_up = follow_up.run_follow_up
+        with (
+            patch.object(follow_up, "run_follow_up",
+                         side_effect=lambda posts: run_follow_up(posts, input_fn=input)),
+            patch.object(main, "load_data", return_value=posts),
+            patch.object(follow_up.ollama, "chat", return_value={"message": {"content": answer}}) as model,
+            patch("builtins.input", side_effect=["qa", "How many messages?", "What help did they ask for?",
+                                                 "exit", "quit"]),
+            redirect_stdout(StringIO()) as output,
+        ):
+            main.main([])
+
+        messages = model.call_args.kwargs["messages"]
+        prompt = messages[0]["content"]
+        self.assertIn("3 message(s) (#21, #22, #46)", prompt)
+        self.assertIn("Please send a boat for 60 people.", prompt)
+        self.assertIn("Water is rising.", prompt)
+        self.assertNotIn("Requested:", prompt)
+        self.assertNotIn("boat, 60 people", prompt)
+        self.assertEqual(messages[1]["content"], "How many messages?")
+        self.assertIn(answer, output.getvalue())
+
     def test_qa_handles_missing_empty_and_invalid_logs(self):
         for saved_log, expected in [
             (None, "No processed messages yet"),
@@ -430,3 +464,26 @@ class SavedRunRegressionTest(unittest.TestCase):
                 self.assertEqual(duplicates.find_duplicate(post, need, "request", places, [original]),
                                  {"duplicate_of": original_index})
                 model.assert_not_called()
+
+    def test_legacy_parking_lot_group_requires_the_same_site_and_recipients(self):
+        from llm import duplicates
+
+        patients, workers, follow_up = (self.messages[index - 1]["message"] for index in (1, 2, 9))
+        fields = {"kind": "request", "need_type": "food_water", "duplicate_of": None}
+        hospital = {**fields, "id": 1, "places": ["Central Hospital"], "text": patients}
+        lot = {**fields, "id": 2, "places": ["Central Hospital"], "text": workers}
+        other = {**fields, "id": 3, "places": ["Mercy Hospital"],
+                 "text": workers.replace("Central Hospital", "Mercy Hospital")}
+        with patch.object(duplicates.ollama, "generate") as model:
+            for places, posts, expected in [
+                (["hospital parking lot"], [hospital, lot], 2),
+                (["hospital parking lot"], [hospital], None),
+                (["Central Hospital parking lot"], [hospital, other], None),
+                (["hospital parking lot"], [hospital, lot, other], None),
+            ]:
+                with self.subTest(places=places, ids=[post["id"] for post in posts]):
+                    self.assertEqual(
+                        duplicates.find_duplicate(follow_up, "food_water", "request", places, posts),
+                        {"duplicate_of": expected},
+                    )
+            model.assert_not_called()

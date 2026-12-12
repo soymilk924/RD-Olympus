@@ -1248,6 +1248,30 @@ def cross_category_evidence(text, old_text):
     return False
 
 
+def _parking_lot_water_match(text, places, root):
+    """Match a repeated request when a saved place lost its parking-lot suffix."""
+    if "parking_lot" not in zones(text, places):
+        return False
+    if explicitly_separate(text) or explicitly_separate(root["text"]):
+        return False
+    lot = {"parking", "lot"}
+    incoming = [canonical_place(place) for place in places]
+    # Expand a saved site only when its text explicitly names that site's lot.
+    for place in root.get("places", []):
+        saved = canonical_place(place)
+        if not distinctive_place(saved):
+            continue
+        tokens = [re.escape(word) for word in re.findall(r"[a-z0-9]+", place.lower())]
+        pattern = r"\b" + r"\s+".join(tokens) + r"\b"
+        if not lot <= saved:
+            pattern += r"\s+" + OBJECT_PATTERNS["parking_lot"]
+        if not re.search(pattern, root["text"], re.I):
+            continue
+        if any(lot <= key <= saved | lot for key in incoming):
+            return same_water_request(text, root["text"], places + [place])
+    return False
+
+
 def _previous_find_duplicate(text, need_type, kind, places, posts):
 
     # Preserve the existing function interface.
@@ -1295,6 +1319,17 @@ def _previous_find_duplicate(text, need_type, kind, places, posts):
             places,
             root_places
         )
+
+        if (
+            location < 2
+            and kind == "request"
+            and root.get("kind") == kind
+            and root.get("need_type") == need_type
+            and compatible_messages(text, root, places)
+            and _parking_lot_water_match(text, places, root)
+        ):
+            certain.append(root_id)
+            continue
 
         if location == 0:
             continue

@@ -64,8 +64,11 @@ Rules:
 3. Copy numbers and units exactly as the fact sheet gives them. Use the counts the fact sheet gives;
    do not add up or estimate numbers yourself.
 4. Keep requests (people asking for help) and offers (people offering resources) separate.
-   Never call an offer a need. If asked whether something was requested and it was only offered,
-   say no one requested it and say who offered it.
+   Use the cited message's wording to identify what help was actually asked for. Affected people,
+   their count, and conditions such as rising water describe the incident. For example, in
+   "Please send a boat for 60 people. Water is rising," the request is a boat.
+   A request label describes the message's overall purpose, not each detail in it.
+   If something was only offered, say it was offered and cite the message.
 5. Unverified messages are not confirmed. If asked about one, say it is unverified and only listed
    in the side note for authorities.
 6. Unrelated messages are not relief needs. If asked about something only they mention, say the
@@ -117,12 +120,12 @@ def build_incidents(posts):
 
     result = []
     for root, group in incidents.items():
-        requests, offers, amounts, times = [], [], [], []
+        offers, amounts, times = [], [], []
         for post in group:
-            target = offers if post.get("kind") == "offer" else requests
-            for need in post.get("needs") or []:
-                if need not in target:
-                    target.append(need)
+            if post.get("kind") == "offer":
+                for need in post.get("needs") or []:
+                    if need not in offers:
+                        offers.append(need)
             for amount in post.get("amounts") or []:
                 if amount not in amounts:
                     amounts.append(amount)
@@ -136,7 +139,6 @@ def build_incidents(posts):
             "need_types": sorted({post.get("need_type", "other") for post in group}),
             "urgency": [post.get("urgency") for post in group],
             "kinds": sorted({post.get("kind", "report") for post in group}),
-            "requests": requests,
             "offers": offers,
             "amounts": amounts,
             "times": times,
@@ -181,7 +183,6 @@ def build_fact_sheet(posts):
             ids = ", ".join(f"#{i}" for i in incident["ids"])
             lines.append(f"  Incident {number}: {incident['count']} message(s) ({ids})")
             lines.append(f"    Categories: {', '.join(incident['need_types'])}")
-            lines.append(f"    Requested: {', '.join(incident['requests']) or 'nothing requested'}")
             lines.append(f"    Offered: {', '.join(incident['offers']) or 'nothing offered'}")
             lines.append(f"    Amounts given: {', '.join(incident['amounts']) or 'none given'}")
             if incident["times"]:
@@ -190,13 +191,8 @@ def build_fact_sheet(posts):
                 label = KIND_LABELS.get(post.get("kind"), KIND_LABELS["report"])
                 lines.append(f"    #{post['id']} [{label}]: {clean_text(post['text'])}")
 
-    # The same requests and offers again as two plain lists, so they can't be mixed up.
+    # Requests stay in the source text because extracted needs can mix in context.
     lines.append("")
-    lines.append("REQUESTS (people ASKING for help)")
-    request_lines = [f"  {incident['area']}: {', '.join(incident['requests'])} "
-                     f"({', '.join('#' + str(i) for i in incident['ids'])})"
-                     for incident in incidents if incident["requests"]]
-    lines.extend(request_lines or ["  none"])
     lines.append("OFFERS (people OFFERING resources; these are NOT requests)")
     offer_lines = [f"  Offered from or for {incident['area']}: {', '.join(incident['offers'])}"
                    f"{' - ' + ', '.join(incident['amounts']) if incident['amounts'] else ''} "

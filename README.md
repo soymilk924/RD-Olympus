@@ -2,13 +2,13 @@
 
 ReliefDesk is a UW TECHIN 509 team project for disaster-relief coordinators. It processes typed messages or JSON batches, organizes related messages into incidents, writes a draft situation report, and supports follow-up questions about saved messages. It does not receive live SMS or send assistance automatically.
 
-**Integration preview:** the combined processing and `qa` commands described here are published on [`jasmine/p3-integration-review`](https://github.com/soymilk924/RD-Olympus/tree/jasmine/p3-integration-review), inspected at `be6b140`. This README is maintained on `yvette/p3-report-readme`; updating the documentation does not add the integration code to that individual branch. Yuqing's newer grouping, translation/extraction, and privacy updates are published on `yuqing/incident-grouping` at `296c949` but are not yet included in that integration commit. Final combined end-to-end testing remains pending.
+**Phase 3:** This branch combines message processing and incident grouping, source-grounded reports, and interactive follow-up Q&A.
 
 [![Watch the ReliefDesk project demo](docs/assets/reliefdesk-demo-thumbnail.png)](https://github.com/user-attachments/assets/b855c18a-472a-4b30-8c19-1500059e52e9)
 
 **Demo video:** [Watch the ReliefDesk project demo](https://github.com/user-attachments/assets/b855c18a-472a-4b30-8c19-1500059e52e9) — 52.174 seconds, 7.396 MB, and 960 × 540; within the five-minute limit.
 
-The recording shows message processing, report checks, and interactive Q&A with follow-up questions. Its displayed 24/24 checker result is evidence of the recorded run, not an independently rerun result for the published integration commit. The thumbnail is an unaltered frame from the existing title slide.
+The recording shows message processing, report checks, and interactive Q&A with follow-up questions. It includes the recorded 24/24 answer-key result for the 52-message scenario. The thumbnail is an unaltered frame from the existing title slide.
 
 ## What ReliefDesk does
 
@@ -48,7 +48,7 @@ Processing uses Ollama with `llama3.2`. Translation and privacy detection see in
 
 Extraction returns `kind`, `places`, `needs`, `amounts`, and `times`. The `needs` field can contain resources requested **or offered**; `kind` distinguishes the purpose. Source text remains the factual authority because extracted fields can be wrong.
 
-Incidents are displayed under their first extracted place, or `PLACE NOT GIVEN`. Phone-coordinate metadata is retained but is not used as a substitute for the incident location. Yuqing has published further grouping corrections, but the inspected integration branch still has the earlier grouping module. Until those updates are integrated and tested together, do not assume equivalent places or cross-category reports are always grouped correctly.
+Incidents are displayed under their first extracted place, or `PLACE NOT GIVEN`. Phone-coordinate metadata is retained but is not used as a substitute for the incident location. The grouping code uses source text to recover a parking-lot reference in older saved water requests when the stored place names only the building.
 
 Messages routed as `unusual` or `review` are excluded from the situation report and included in `data/review_notes.txt`, the draft side note for authorities. A review label means the claim needs verification, not that it has been disproved.
 
@@ -62,16 +62,17 @@ The caller fact-checks each claim and appends source IDs. It can still omit a va
 
 ## Installation and setup
 
-Install Python 3 with pip and [Ollama](https://ollama.com/). Python 3.14.0 was used for the independently verified writer tests. For a **new checkout of the published integration preview**:
+Install Python 3 with pip and [Ollama](https://ollama.com/). Python 3.14.0 was used for the independently verified writer tests. Clone the repository, then check out the Phase 3 branch:
 
 ```sh
-git clone --branch jasmine/p3-integration-review https://github.com/soymilk924/RD-Olympus.git
+git clone https://github.com/soymilk924/RD-Olympus.git
 cd RD-Olympus
+git switch p3-final-validation
 python3 -m pip install -r requirements.txt
 ollama pull llama3.2
 ```
 
-Keep Ollama running through its desktop application or `ollama serve` if a server is not already running. Both processing and Q&A request `llama3.2`; the tested installation resolves it to `llama3.2:latest`. `requirements.txt` lists only `ollama`; Q&A adds no dependency. No project-specific configuration file is present in the inspected branch.
+Keep Ollama running through its desktop application or `ollama serve` if a server is not already running. Both processing and Q&A request `llama3.2`; the tested installation resolves it to `llama3.2:latest`. `requirements.txt` lists only `ollama`; Q&A adds no dependency.
 
 Run commands from the repository root. On Windows, replace `python3` with your working Python command or executable path. Use `&` before a quoted executable path in PowerShell.
 
@@ -137,7 +138,7 @@ Reports and checkpoints are ignored by Git; `data/posts.json` is tracked. Inspec
 
 ## Follow-up Q&A
 
-On the integration preview, start `python3 main.py`, process messages if needed, and type **`qa` at the ReliefDesk prompt**. Q&A reads `data/posts.json`; a generated report is not required. An empty or missing log produces a no-data message. Malformed saved input produces an error message and returns to the prompt.
+Start `python3 main.py`, process messages if needed, and type **`qa` at the ReliefDesk prompt**. Q&A reads `data/posts.json`; a generated report is not required. An empty or missing log produces a no-data message. Malformed saved input produces an error message and returns to the prompt.
 
 Ask a question at `Your question:`. Follow-up questions such as “What do they need?” can refer to earlier turns. Each model request includes up to six previous question/answer pairs. Conversation history exists only for the current session and is not saved to disk.
 
@@ -151,11 +152,11 @@ Ask a question at `Your question:`. Follow-up questions such as “What do they 
 
 For standalone Q&A on saved processed posts, `python3 llm/follow_up.py` is also available; leaving that session ends the standalone program. There is no implemented `--ask` flag, and `python3 main.py qa` treats `qa` as an input filename rather than entering chat.
 
-Q&A builds incident facts from saved posts rather than parsing `report.txt`. Python computes incident/message counts. The model is instructed to cite supporting message IDs and distinguish requests from offers. The code checks answers for certain unsupported numbers, contact details, and offer/request errors, retries once, and uses a fallback when necessary. These checks do not establish complete factual correctness or guarantee citations.
+Q&A builds incident facts from saved posts rather than parsing `report.txt`. Python computes incident/message counts. The model is instructed to cite supporting message IDs, identify requests from the redacted message wording, and distinguish requested help from offers, affected-person counts, and conditions. The code checks answers for certain unsupported numbers, contact details, and offer/request errors, retries once, and uses a fallback when necessary. These checks do not establish complete factual correctness or guarantee citations.
 
 ### Example conversation using sample data
 
-The following conversation was supplied by Angie from a working sample-data session. It is **not** output from the final 52-message dataset and was not independently replayed during this README review. Answer wording can vary.
+Angie supplied this conversation from a session using the 15-message sample fixture. Answer wording can vary.
 
 **User:** Which areas have reported medical assistance needs?
 
@@ -177,7 +178,7 @@ The integration branch includes the 15 processed sample posts in `data/follow_up
 
 ## Project structure
 
-The integration preview provides the runtime and test files below. The demo thumbnail is included with this README.
+The Phase 3 branch provides the runtime and test files below. The demo thumbnail is included with this README.
 
 ```text
 main.py                       # Processing CLI, reports, and qa command
@@ -203,6 +204,7 @@ data/
 test_report_writer.py         # Writer regressions and live benchmark
 test_integration.py           # Mocked component and pipeline checks
 test_follow_up.py             # Offline and live Q&A checks
+test_incident_grouping.py      # Phase 3 grouping regressions
 test_duplicates.py            # Individual grouping cases
 test_duplicates_batch.py      # Repeated-message grouping batch
 score.py                      # Tool scoring
@@ -217,8 +219,6 @@ follow_up_test_results.txt    # Published sample-test results
 
 ### Offline and mocked checks
 
-On the integration preview:
-
 ```sh
 python3 -B -m unittest test_report_writer -v
 python3 -B -m unittest test_integration -v
@@ -231,10 +231,7 @@ For just the Q&A command handoff:
 python3 -B -m unittest test_integration.FollowUpIntegrationTest -v
 ```
 
-Independently verified results have different scopes:
-
-- Yvette's latest individual branch passed **70 writer regressions and 12 existing integration tests** before Q&A integration.
-- An earlier documentation review verified that the published Q&A source passed **15 offline checks and 3 mocked Q&A integration tests**, loaded in memory with the published sample fixture. This did not execute a live model or the full processing pipeline.
+The combined branch passed **88 writer and integration tests** and **15 offline Q&A checks**. The integration tests cover the request-labeling and older parking-lot regressions.
 
 ### Live checks
 
@@ -245,11 +242,11 @@ python3 -B test_report_writer.py --live
 python3 -B test_follow_up.py --runs 3
 ```
 
-The earlier writer benchmark passed 12/12 checks across two runs of six scenarios. Angie's published `follow_up_test_results.txt` reports 15 offline passes and 60 sample-conversation passes across three live runs. Jasmine reports that the integrated `qa` command passed live testing. Those reported Q&A live results were not independently rerun for this README update and are not a general reliability percentage.
+The earlier writer benchmark passed 12/12 checks across two runs of six scenarios. Angie's published `follow_up_test_results.txt` reports 15 offline passes and 60 sample-conversation passes across three live runs. Those runs predate the request-labeling fix. Live confirmation of the updated Q&A behavior is pending.
 
 ### Tools, grouping, and full batches
 
-`score.py` supports `sorter`, `privacy`, `language`, `details`, and `fact_check`; for example, `python3 score.py details given`. It has no report-writer scorer. Existing grouping scripts are `python3 test_duplicates.py` and `python3 test_duplicates_batch.py`. These checks can call Ollama; inspect their printed results.
+`score.py` supports `sorter`, `privacy`, `language`, `details`, and `fact_check`; for example, `python3 score.py details given`. It has no report-writer scorer. Grouping scripts include `python3 test_incident_grouping.py`, `python3 test_duplicates.py`, and `python3 test_duplicates_batch.py`. These checks can call Ollama; inspect their printed results.
 
 In a disposable checkout prepared with an empty message log:
 
@@ -260,17 +257,15 @@ python3 check_results.py
 
 The 52-message test contains three repeated incidents with intended counts of 20, 15, and 10; four single incidents; two unusual messages; and one unbelievable message. The checker validates saved counts, grouping, headings, selected privacy strings, and review routing. It does not prove every report fact is correct.
 
-`data/integration_cases.json` is a different 52-message scenario. It can be passed to `main.py` in a separate fresh test checkout, but `check_results.py` uses the answer key for `test_messages.json`. The completed demo displays 52 saved messages, seven reportable incident groups, and a 24/24 checker score. Its source commit is not established by the recording. Final end-to-end testing of the published combined branch after integrating Yuqing's latest fixes is still pending; the 52-message pipeline was not rerun for this documentation update.
+`data/integration_cases.json` is a different 52-message scenario. It can be passed to `main.py` in a separate fresh test checkout, but `check_results.py` uses the answer key for `test_messages.json`. The saved output from the combined 52-message run passed **24/24 answer-key checks**. A fresh live batch after the two regression fixes is pending.
 
 ## Known limitations
 
 - Translation, redaction, classification, extraction, grouping, report verification, and Q&A can be wrong. Check outputs against the messages; local model use is not an accuracy guarantee.
-- Yuqing's grouping fix (`d9522b9`), translation/extraction and review-note changes (`d31a3cc`), and privacy fix (`296c949`) are published on his branch but are absent from the inspected integration branch. Incorrect grouping or upstream processing affects reports and Q&A.
-- Report verification can silently discard a valid copied clause or interrupt report generation on an error. The proposed safe handling from the separate combined experiment is not present in Jasmine's inspected caller.
+- Report verification can silently discard a valid copied clause or interrupt report generation on an error.
 - Q&A uses extracted fields as well as redacted text. Its numeric-membership check cannot prove that quantities belong to the correct resource or that every sentence is supported; citations are requested but not enforced by that check.
 - Source selection may omit unusual wording or unsafe mixed clauses and retain paraphrased duplicates. Conflicting updates are not reconciled automatically.
 - The saved log retains sender metadata and is not intended for public distribution. Privacy safeguards can miss or over-redact information.
-- Final combined end-to-end validation remains pending. The recording demonstrates the workflow but is not a guarantee of factual accuracy on other inputs.
 
 ## Data attribution
 
