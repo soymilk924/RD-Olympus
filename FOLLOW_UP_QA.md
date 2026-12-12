@@ -12,7 +12,7 @@ Owner: Angie. Branch: `p3-follow-up-qa`.
 
 No new dependencies: it uses `ollama` (already in requirements.txt) and `llm/utils.py`.
 
-## How main.py can call it
+## How main.py calls it
 ```python
 from llm.follow_up import run_follow_up
 
@@ -26,8 +26,9 @@ Input: the same list of post dicts main.py saves in `data/posts.json`. Fields it
 `id, text, route, duplicate_of, kind, places, needs, amounts, times, need_type, urgency`.
 `sender` is read only to make sure it never appears in an answer. It is never sent to the LLM.
 
-Suggested hook (Jasmine's call): a `--ask` flag, or an `ask` command in the interactive loop,
-that calls `run_follow_up()` after posts exist. No report has to be generated first.
+How it's started: type `qa` at the ReliefDesk prompt (`python3 main.py`). The `qa` command in
+`main.py` loads the saved posts and calls `run_follow_up(posts)`. No report has to be generated first.
+See `docs/phase3-qa-interface.md` for the data `main.py` passes in.
 
 ## How it works
 - Python groups posts into incidents (a post plus its `duplicate_of` posts, the same rule as
